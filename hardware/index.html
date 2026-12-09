@@ -575,6 +575,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#impedance-and-compliance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Impedance and compliance
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#precision-deadband-and-drift" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1027,6 +1038,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#impedance-and-compliance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Impedance and compliance
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#precision-deadband-and-drift" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1116,6 +1138,11 @@ adapter, 1 Mbaud, 12 V supply).</p>
 <td>Force control</td>
 <td>yes</td>
 <td><strong>no</strong> — coarse stall/collision detection from current only</td>
+</tr>
+<tr>
+<td>Compliance</td>
+<td>torque/impedance loop</td>
+<td><strong>position-based admittance only</strong> (<code>pysoarm.impedance</code>)</td>
 </tr>
 <tr>
 <td>Kinematics</td>
@@ -1340,6 +1367,26 @@ physical pose would map to two different <code>q_deg</code> values. <code>wait_m
 for a console, a fixture or a headless test; it only blocks and never reads stdin.</p>
 <p><code>Gripper.homing()</code> is a different operation: it redefines the closed end of the gripper travel
 but does not change <code>homing_offset</code>, so the gripper's zero stays where it was.</p>
+<h2 id="impedance-and-compliance">Impedance and compliance<a class="headerlink" href="#impedance-and-compliance" title="Permanent link">&para;</a></h2>
+<p>There is no torque interface on the STS3215: the host writes <code>Goal_Position</code> and the servo
+runs its own position PID. <code>pysoarm.impedance</code> therefore exposes a <strong>position-based joint
+impedance (admittance) filter</strong>, never a torque command:</p>
+<div class="highlight"><pre><span></span><code>M·q̈ + D·q̇ + K·(q - q_ref) = τ_ext      (virtual, integrated on the host)
+q_cmd = q_ref + clamp(q - q_ref, ±max_offset_deg)
+</code></pre></div>
+<ul>
+<li><code>K</code> is N·m/rad, <code>D</code> N·m·s/rad, <code>M</code> kg·m²; with <code>M = 0</code> the filter is first-order and the
+  steady-state deflection is <code>τ_ext / K</code> with time constant <code>D / K</code>.</li>
+<li><code>τ_ext</code> must be supplied by an application callback (<code>TorqueSource</code>) or a rough
+  <code>torque_from_current()</code> estimate. <strong>There is no force/torque sensor</strong>, so the result is
+  compliance behaviour, not a calibrated mechanical impedance.</li>
+<li><code>max_offset_deg</code> bounds the deflection, and every command still passes through
+  <code>write_goal()</code>'s soft limits, thermal/voltage guards and watchdog.</li>
+<li>There is no end-effector stiffness guarantee: joint-space admittance plus IK is not a
+  Cartesian impedance controller.</li>
+</ul>
+<p><code>SOArm.run_impedance_control()</code> runs the loop; <code>ImpedanceController</code> is the reusable primitive
+for users who own their own loop.</p>
 <h2 id="precision-deadband-and-drift">Precision, deadband and drift<a class="headerlink" href="#precision-deadband-and-drift" title="Permanent link">&para;</a></h2>
 <p>The STS3215 is a 12-bit single-turn servo with an internal position PID, so the software sees
 three limits that are easy to mistake for bugs:</p>

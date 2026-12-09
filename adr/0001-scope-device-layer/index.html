@@ -670,6 +670,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#addendum-position-based-impedance-is-a-device-layer-primitive-020" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Addendum — position-based impedance is a device-layer primitive (0.2.0)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#references" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -976,6 +987,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#addendum-position-based-impedance-is-a-device-layer-primitive-020" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Addendum — position-based impedance is a device-layer primitive (0.2.0)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#references" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1124,7 +1146,9 @@ convention into the library, and force a background-thread architecture on the s
 <li>ROS/ROS2 nodes or drivers <em>inside this package</em>: the adapter lives in
    <code>ros2/pysoarm_ros2</code> (a separate ament package) and keeps all ROS-independent
    logic in <code>pysoarm.bridge</code>, which is covered by the main test suite.</li>
-<li>Any claim of torque or impedance control on hardware that only has a position loop.</li>
+<li>Torque control, or any claim of <strong>torque-based</strong> impedance on hardware that only has a
+   position loop. A clearly labelled position-based admittance filter is allowed (see the
+   addendum below).</li>
 </ol>
 <h2 id="alternatives-considered">Alternatives considered<a class="headerlink" href="#alternatives-considered" title="Permanent link">&para;</a></h2>
 <table>
@@ -1170,6 +1194,17 @@ function:</p>
 out-of-the-box interactive experience. The default <code>middle=True</code> matches LeRobot's SO
 calibration so that <code>2048</code> means the mechanical middle; <code>middle=False</code> is the explicit legacy
 convention and the two must not be mixed between arms that are teleoperated together.</p>
+<h2 id="addendum-position-based-impedance-is-a-device-layer-primitive-020">Addendum — position-based impedance is a device-layer primitive (0.2.0)<a class="headerlink" href="#addendum-position-based-impedance-is-a-device-layer-primitive-020" title="Permanent link">&para;</a></h2>
+<p><code>pysoarm.impedance</code> does <strong>not</strong> turn the STS3215 into a torque-controlled joint. The servo
+only accepts <code>Goal_Position</code>, so the module integrates a virtual joint-space spring-damper on
+the host and feeds the resulting bounded position offset through the normal <code>write_goal()</code>
+guards. It is an <strong>admittance filter</strong>, not a torque command and not a Cartesian impedance
+controller.</p>
+<p>It stays in the device layer because it is a pure, single-device function of the reference,
+the measured state and an external-torque estimate. The estimate itself is application data:
+there is no force sensor on the SO-101, so the library exposes a <code>TorqueSource</code> callback and
+a rough <code>torque_from_current()</code> helper instead of pretending to measure torque. <code>max_offset_deg</code>
+bounds the authority of the filter, and every command still obeys the same safety guards.</p>
 <h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
 <ul>
 <li>LeRobot dataset format v3.0 (upstream, evolves independently)</li>
