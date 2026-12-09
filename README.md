@@ -184,7 +184,10 @@ reference = arm.read_once().q_deg
 params = ImpedanceParams.uniform(6, stiffness=20.0, damping=0.2, max_offset_deg=10.0)
 # constant 0.2 N·m on shoulder_pan; use a callback or current_to_torque= for a real source
 result = arm.run_impedance_control(
-    reference, params, duration=2.0, hz=200.0,
+    reference,
+    params,
+    duration=2.0,
+    hz=200.0,
     external_torque=(0.2, 0.0, 0.0, 0.0, 0.0, 0.0),
 )
 print(result.max_offset_deg, result.saturation_ticks)
