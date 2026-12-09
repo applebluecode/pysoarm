@@ -52,6 +52,14 @@ from pysoarm.exceptions import (
     status_flags,
 )
 from pysoarm.gripper import Gripper
+from pysoarm.impedance import (
+    ImpedanceController,
+    ImpedanceParams,
+    ImpedanceResult,
+    ImpedanceState,
+    TorqueSource,
+    torque_from_current,
+)
 from pysoarm.kinematics.base import Kinematics, Pose
 from pysoarm.models import MODELS, SO100, SO101, RobotModel, get_model
 from pysoarm.safety import SafetyLimits, SafetyReport, apply_guards
@@ -76,6 +84,10 @@ __all__ = [
     "ConfigurationError",
     "FakeBus",
     "Gripper",
+    "ImpedanceController",
+    "ImpedanceParams",
+    "ImpedanceResult",
+    "ImpedanceState",
     "JointCalibration",
     "JointStateFrame",
     "Kinematics",
@@ -98,6 +110,7 @@ __all__ = [
     "SafetyReport",
     "SafetyViolation",
     "ScsBus",
+    "TorqueSource",
     "Trajectory",
     "WatchdogTimeout",
     "__version__",
@@ -112,5 +125,6 @@ __all__ = [
     "resolve_backend",
     "set_half_turn_homings",
     "status_flags",
+    "torque_from_current",
     "write_calibration",
 ]

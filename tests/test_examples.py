@@ -18,6 +18,7 @@ EXAMPLES = Path(__file__).parents[1] / "examples"
         ("hold_position.py", ["--seconds", "0.05"]),
         ("move_to.py", ["--duration", "0.05"]),
         ("control_loop.py", ["--seconds", "0.05"]),
+        ("impedance.py", ["--seconds", "0.05"]),
         ("replay_trajectory.py", []),
         ("scan_bus.py", []),
     ],

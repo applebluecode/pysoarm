@@ -14,13 +14,13 @@ no training stack. It targets the ergonomics of `pylibfranka` / `pyAgxArm`
 (`connect()` → `read_once()` → `write_goal()` / control loop) within what position-servo
 hardware can actually do.
 
-> **Status: 0.1.3.** Bus transport (SCS over `pyserial` and the optional `rustypot` backend),
+> **Status: 0.2.0.** Bus transport (SCS over `pyserial` and the optional `rustypot` backend),
 > calibration (including the motor-side flow and `pysoarm calibrate`), safety guards,
-> trajectories, Cartesian kinematics, the `SOArm` device object with follower/leader roles,
-> structured diagnostics, the `ArmBridge`/ROS 2 adapter and the CLI are implemented and
-> covered by tests, including opt-in hardware tests on a real SO-101. Teleoperation, dataset
-> recording and policies are deliberate non-goals — see
-> [ADR 0001](docs/adr/0001-scope-device-layer.md).
+> trajectories, Cartesian kinematics, position-based joint impedance (admittance), the
+> `SOArm` device object with follower/leader roles, structured diagnostics, the
+> `ArmBridge`/ROS 2 adapter and the CLI are implemented and covered by tests, including
+> opt-in hardware tests on a real SO-101. Teleoperation, dataset recording and policies are
+> deliberate non-goals — see [ADR 0001](docs/adr/0001-scope-device-layer.md).
 
 ## Why
 
@@ -40,12 +40,19 @@ hardware can actually do.
   by the soft limits, thermal/voltage guards and the servo itself. Opt in to a rate-independent
   ceiling with `SafetyLimits(max_speed_deg_s=720)`; `gripper.close(wait=True)` runs a timed
   trajectory, and `connect()` retries transient serial failures with a backoff.
+* **Position-based impedance (admittance)**: `ImpedanceParams` + `arm.run_impedance_control()`
+  turn an external-torque estimate into a bounded position offset, with the same guards as
+  every other goal. Honest about the hardware: this is not torque control.
 
 ## What it is not
 
 The STS3215 is a position servo: there is no torque sensor, no force/torque feedback
-and no hard real-time bus. Impedance/torque control à la Franka is **not** possible;
-see [`docs/hardware.md`](docs/hardware.md) for the honest capability matrix.
+and no hard real-time bus. **True torque/impedance control à la Franka is not possible.**
+pysoarm exposes a *position-based* joint impedance (admittance) filter
+(`ImpedanceParams`, `arm.run_impedance_control()`): an external-torque estimate becomes a
+bounded position offset, which the servo then tracks. It is useful for compliance
+experiments, but it is not a torque interface and cannot guarantee an end-effector
+stiffness. See [`docs/hardware.md`](docs/hardware.md) for the honest capability matrix.
 
 ### Non-goals (deliberate, see [ADR 0001](docs/adr/0001-scope-device-layer.md))
 
@@ -60,7 +67,7 @@ needs a second device, an external data format or a learning stack stays outside
 | Dataset-format replay | `ResampledTrajectory` + your loader (any `(t, q)` table) |
 | Policies, training, RL environments | LeRobot / your framework |
 | ROS / ROS2 driver | a separate adapter package (not planned here) |
-| Torque / impedance control | not available on position-servo hardware |
+| Torque control / true impedance | needs a torque interface the STS3215 does not have |
 
 The reason is maintenance, not modesty: recording would pull in `av`, `pyarrow`, `opencv`
 and `huggingface_hub`, and couple us to a dataset schema owned by upstream. The seam is
@@ -114,6 +121,7 @@ leader = SOArm("/dev/so101_leader", role="leader", calibration="my_leader.json")
 ```
 src/pysoarm/          # the importable package (src layout)
   arm.py              # SOArm: high-level device object (pylibfranka-like surface)
+  impedance.py        # position-based joint impedance (admittance) filter
   loop.py             # fixed-rate loop timing, latency stats and error policy
   diagnostics.py      # health cache, alarm latching and MotorHealth snapshots
   tuning.py           # motor-config register read/write helpers
@@ -161,6 +169,32 @@ arm.move_to_pose(target_pose, duration=2.0)  # IK, then a joint-space move
 
 Unreachable targets raise `NotReachableError` **before** anything is written.
 
+## Position-based impedance (compliance)
+
+The STS3215 only accepts position goals, so pysoarm exposes a **joint-space admittance
+filter**, not torque control: an external-torque estimate is converted into a bounded position
+offset through a virtual spring-damper, then sent through the normal safety guards.
+
+```python
+from pysoarm import ImpedanceParams
+
+arm = SOArm("/dev/so101_follower", calibration="follower.json")
+arm.connect()
+reference = arm.read_once().q_deg
+params = ImpedanceParams.uniform(6, stiffness=20.0, damping=0.2, max_offset_deg=10.0)
+# constant 0.2 N·m on shoulder_pan; use a callback or current_to_torque= for a real source
+result = arm.run_impedance_control(
+    reference, params, duration=2.0, hz=200.0,
+    external_torque=(0.2, 0.0, 0.0, 0.0, 0.0, 0.0),
+)
+print(result.max_offset_deg, result.saturation_ticks)
+```
+
+`ImpedanceController` and `torque_from_current()` are public for users who own their loop.
+The controller never bypasses `write_goal()`, so soft limits, thermal/voltage guards and the
+watchdog still apply. Without a force/torque sensor, `tau_ext` is an estimate: this is
+compliance behaviour, not a guaranteed mechanical impedance.
+
 ## Development
 
 ```bash
@@ -204,7 +238,7 @@ PYSOARM_HARDWARE_PORT=/dev/ttyACM0 pytest -m hardware
 ## Publishing
 
 1. bump `version` in `pyproject.toml` and `CHANGELOG.md`;
-2. `git tag v0.1.3 && git push --tags`;
+2. `git tag v0.2.0 && git push --tags`;
 3. the `release.yml` workflow builds, runs `twine check`, and publishes to PyPI via
    **trusted publishing** (OIDC, no API token stored).
 

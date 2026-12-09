@@ -48,6 +48,7 @@ def test_submodules_import_cleanly() -> None:
         "pysoarm.diagnostics",
         "pysoarm.exceptions",
         "pysoarm.gripper",
+        "pysoarm.impedance",
         "pysoarm.kinematics",
         "pysoarm.loop",
         "pysoarm.models",

@@ -79,7 +79,9 @@ Replay is supported as a *primitive*, not a format: `ResampledTrajectory` replay
 4. ROS/ROS2 nodes or drivers *inside this package*: the adapter lives in
    `ros2/pysoarm_ros2` (a separate ament package) and keeps all ROS-independent
    logic in `pysoarm.bridge`, which is covered by the main test suite.
-5. Any claim of torque or impedance control on hardware that only has a position loop.
+5. Torque control, or any claim of **torque-based** impedance on hardware that only has a
+   position loop. A clearly labelled position-based admittance filter is allowed (see the
+   addendum below).
 
 ## Alternatives considered
 
@@ -112,6 +114,20 @@ The library therefore promises a deterministic flow for given I/O and physical f
 out-of-the-box interactive experience. The default `middle=True` matches LeRobot's SO
 calibration so that `2048` means the mechanical middle; `middle=False` is the explicit legacy
 convention and the two must not be mixed between arms that are teleoperated together.
+
+## Addendum — position-based impedance is a device-layer primitive (0.2.0)
+
+`pysoarm.impedance` does **not** turn the STS3215 into a torque-controlled joint. The servo
+only accepts `Goal_Position`, so the module integrates a virtual joint-space spring-damper on
+the host and feeds the resulting bounded position offset through the normal `write_goal()`
+guards. It is an **admittance filter**, not a torque command and not a Cartesian impedance
+controller.
+
+It stays in the device layer because it is a pure, single-device function of the reference,
+the measured state and an external-torque estimate. The estimate itself is application data:
+there is no force sensor on the SO-101, so the library exposes a `TorqueSource` callback and
+a rough `torque_from_current()` helper instead of pretending to measure torque. `max_offset_deg`
+bounds the authority of the filter, and every command still obeys the same safety guards.
 
 ## References
 

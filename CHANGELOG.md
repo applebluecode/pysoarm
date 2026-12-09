@@ -9,6 +9,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 _Nothing yet._
 
+## [0.2.0] - 2026-12-09
+
+Position-based joint impedance (admittance) interface for a position-servo arm.
+
+### Added
+
+- **`pysoarm.impedance`** — a new device-layer module with:
+  - `ImpedanceParams`: per-joint stiffness (N·m/rad), damping (N·m·s/rad), optional virtual
+    inertia (kg·m²), deflection clamp and deadband; `uniform()` expands scalars to an arm.
+  - `ImpedanceController`: integrates the virtual spring-damper
+    `M·q̈ + D·q̇ + K·(q - q_ref) = τ_ext` and returns a bounded position command. With
+    `inertia = 0` it is a first-order filter (`offset = τ_ext / K`, time constant `D / K`).
+  - `ImpedanceState` / `ImpedanceResult` with offsets, saturation and loop statistics, plus
+    `as_dict()` for logs.
+  - `TorqueSource` callback type and `torque_from_current()` for a rough N·m estimate from
+    `present_current`.
+- **`SOArm.run_impedance_control()`** — constant or callback external torque, optional
+  current estimate, `duration`/`hz`, loop error policy and retries; every command still goes
+  through `write_goal()`'s soft limits, thermal/voltage guards and watchdog.
+- **Example** `examples/impedance.py` (runs offline with `--fake`) and a CI smoke test.
+
+### Documentation
+
+- New impedance sections in the README, quickstart, hardware notes and API reference.
+- ADR addendum: position-based admittance is a device-layer primitive; **torque control and
+  torque-based impedance remain explicit non-goals**.
+
+### Notes
+
+- This is **not** torque control. The STS3215 has no torque interface or force sensor; the
+  controller converts an external-torque *estimate* into a position offset, so it provides
+  compliance behaviour, not a guaranteed mechanical/end-effector impedance.
+- The implementation is fully offline-testable and requires no new runtime dependency.
+
 ## [0.1.3] - 2026-11-05
 
 Calibration convention fix and boundary clarification (L10 + `PYSOARM_IMPROVEMENTS.md` §12).

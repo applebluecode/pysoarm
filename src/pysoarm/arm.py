@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -57,6 +58,14 @@ from pysoarm.exceptions import (
     WatchdogTimeout,
 )
 from pysoarm.gripper import Gripper
+from pysoarm.impedance import (
+    ImpedanceController,
+    ImpedanceParams,
+    ImpedanceResult,
+    ImpedanceState,
+    TorqueSource,
+    torque_from_current,
+)
 from pysoarm.kinematics.base import Kinematics, Pose
 from pysoarm.loop import ErrorPolicy, LoopStats, run_loop, validate_loop_options
 from pysoarm.models.base import RobotModel, get_model
@@ -1041,4 +1050,155 @@ class SOArm:
             max_consecutive_errors=max_consecutive_errors,
             clock=self._clock,
             sleep=self._sleep,
+        )
+
+    def run_impedance_control(
+        self,
+        q_ref_deg: Sequence[float],
+        params: ImpedanceParams,
+        *,
+        duration: float | None = None,
+        hz: float = DEFAULT_LOOP_HZ,
+        external_torque: Sequence[float] | TorqueSource | None = None,
+        current_to_torque: float | Sequence[float] | None = None,
+        read_state_every: int | None = 1,
+        health_period_s: float | None = None,
+        on_error: ErrorPolicy = "abort",
+        max_consecutive_errors: int = 10,
+        retries: int | None = None,
+    ) -> ImpedanceResult:
+        """Run position-based joint impedance (admittance) control.
+
+        The STS3215 has no torque interface, so this method does **not** command torque. It
+        runs a virtual joint-space spring-damper whose input is an external-torque estimate;
+        the resulting position offset is clamped by ``params.max_offset_deg`` and sent through
+        the normal :meth:`write_goal` guards. See :mod:`pysoarm.impedance` for the model and
+        limitations.
+
+        Args:
+            q_ref_deg: Joint-space equilibrium in degrees, in the model's joint order. A
+                constant reference is used for the whole run; call the method again for a
+                moving reference or use :class:`~pysoarm.impedance.ImpedanceController`
+                directly in :meth:`run_control_loop`.
+            params: Stiffness/damping/inertia and deflection limits.
+            duration: Stop after this many seconds; ``None`` runs until Ctrl-C.
+            hz: Control frequency (also used as the integration step).
+            external_torque: Either a constant per-joint torque vector in N·m or a
+                ``(state, elapsed_s) -> torques | None`` callback. ``None`` means zero
+                external torque, which simply holds the reference.
+            current_to_torque: Convenience source used when ``external_torque`` is ``None``:
+                multiply ``ArmState.current`` by this N·m/count scalar or per-joint vector.
+                This is an estimate, not a torque sensor.
+            read_state_every: Read a fresh state every ``N`` ticks; ``0``/``None`` reuse the
+                cached state (see :meth:`run_control_loop`).
+            health_period_s: Optional background health-refresh interval; ``None`` disables
+                it in the hot path.
+            on_error: Error policy forwarded to :meth:`run_control_loop`.
+            max_consecutive_errors: Handled-error cutoff forwarded to
+                :meth:`run_control_loop`.
+            retries: Per-call bus retry override.
+
+        Returns:
+            :class:`~pysoarm.impedance.ImpedanceResult` with loop statistics, the last
+            controller output, the largest deflection per joint and the saturation count.
+
+        Raises:
+            ConfigurationError: On a leader arm, wrong-length reference, invalid parameters,
+                ``external_torque`` and ``current_to_torque`` both given, or any loop option
+                rejected by :meth:`run_control_loop`.
+            SafetyViolation: If the normal guards refuse the resulting command.
+            PysoarmError: The original error under ``on_error="abort"``.
+        """
+        if self._role == "leader":
+            raise ConfigurationError(
+                "leader arms are read-only; impedance control writes position goals"
+            )
+        if external_torque is not None and current_to_torque is not None:
+            raise ConfigurationError("pass either external_torque or current_to_torque, not both")
+        if hz <= 0 or not math.isfinite(hz):
+            raise ConfigurationError("hz must be positive")
+        joint_count = self._model.joint_count
+        reference = tuple(float(value) for value in q_ref_deg)
+        if len(reference) != joint_count:
+            raise ConfigurationError(
+                f"Expected {joint_count} joint values for {self._model.name}, got {len(reference)}"
+            )
+        if not all(math.isfinite(value) for value in reference):
+            raise ConfigurationError("q_ref_deg contains a non-finite value")
+
+        def checked_torque(values: Sequence[float]) -> tuple[float, ...]:
+            tau = tuple(float(value) for value in values)
+            if len(tau) != joint_count:
+                raise ConfigurationError(
+                    f"external torque needs {joint_count} values, got {len(tau)}"
+                )
+            if not all(math.isfinite(value) for value in tau):
+                raise ConfigurationError("external torque contains a non-finite value")
+            return tau
+
+        zeros = (0.0,) * joint_count
+        if callable(external_torque):
+
+            def torque_for(state: ArmState, elapsed: float) -> tuple[float, ...]:
+                values = external_torque(state, elapsed)
+                return zeros if values is None else checked_torque(values)
+
+        elif external_torque is not None:
+            constant = checked_torque(external_torque)
+
+            def torque_for(state: ArmState, elapsed: float) -> tuple[float, ...]:
+                del state, elapsed
+                return constant
+
+        elif current_to_torque is not None:
+            scale = current_to_torque
+
+            def torque_for(state: ArmState, elapsed: float) -> tuple[float, ...]:
+                del elapsed
+                return checked_torque(torque_from_current(state, scale))
+
+        else:
+
+            def torque_for(state: ArmState, elapsed: float) -> tuple[float, ...]:
+                del state, elapsed
+                return zeros
+
+        controller = ImpedanceController(params, joint_count=joint_count, clock=self._clock)
+        period = 1.0 / hz
+        max_offset = [0.0] * joint_count
+        saturation_ticks = 0
+        last: ImpedanceState | None = None
+
+        def callback(state: ArmState, elapsed: float) -> Sequence[float]:
+            nonlocal last, saturation_ticks
+            output = controller.update(
+                reference,
+                state.q_deg,
+                torque_for(state, elapsed),
+                period,
+                now=state.t,
+            )
+            last = output
+            if output.saturated:
+                saturation_ticks += 1
+            for index, value in enumerate(output.offset_deg):
+                max_offset[index] = max(max_offset[index], abs(value))
+            return output.q_cmd_deg
+
+        loop = self.run_control_loop(
+            callback,
+            hz=hz,
+            duration=duration,
+            read_state_every=read_state_every,
+            health_period_s=health_period_s,
+            on_error=on_error,
+            max_consecutive_errors=max_consecutive_errors,
+            retries=retries,
+        )
+        return ImpedanceResult(
+            loop=loop,
+            last=last,
+            reference_deg=reference,
+            max_offset_deg=tuple(max_offset),
+            saturation_ticks=saturation_ticks,
         )

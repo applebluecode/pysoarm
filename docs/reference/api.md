@@ -1,6 +1,6 @@
 # API reference
 
-Complete reference for the public API of `pysoarm` **0.1.3**. Every symbol documented here is
+Complete reference for the public API of `pysoarm` **0.2.0**. Every symbol documented here is
 importable from the top-level package:
 
 ```python
@@ -30,6 +30,7 @@ them.
 | Euler angles, `Pose.angle_to` | degrees (radians for `angle_to`) | `Pose.from_xyz_rpy`, `Pose.to_xyz_rpy` |
 | Time, timestamps, durations | seconds | `ArmState.t`, `duration=`, `hz=` in Hz |
 | Temperature, voltage | °C, V | `ArmState.temperature_c`, `ArmState.voltage_v` |
+| Impedance stiffness / damping / inertia | N·m/rad, N·m·s/rad, kg·m² | `ImpedanceParams` |
 
 Raw servo quantities are **not** SI and are never silently converted: `ArmState.speed_raw` and
 `ArmState.current` are `present_speed` / `present_current` register counts. Use
@@ -52,9 +53,10 @@ Sequences that are too short, too long, non-finite, or not in this order raise
 ### Values are immutable
 
 `ArmState`, `Pose`, `SafetyReport`, `JointStateFrame`, `LoopStats`, `Register`,
-`JointCalibration` and `RobotModel` are frozen dataclasses (`JointStateFrame`, `LoopStats` and
-`SafetyReport` are plain frozen containers): they are snapshots, never mutated in place. The
-only stateful objects are `SOArm`, `ArmBridge`, the bus transports and `Calibration`.
+`JointCalibration`, `RobotModel`, `ImpedanceParams`, `ImpedanceState` and `ImpedanceResult`
+are frozen dataclasses (`JointStateFrame`, `LoopStats` and `SafetyReport` are plain frozen
+containers): they are snapshots, never mutated in place. The only stateful objects are
+`SOArm`, `ArmBridge`, `ImpedanceController`, the bus transports and `Calibration`.
 
 ### Nothing is clipped silently
 
@@ -93,6 +95,11 @@ Tests use these to run the real code paths with `FakeBus` and no hardware.
 |---|---|---|
 | [`SOArm`](#pysoarm.arm.SOArm) | class | The arm: connect, read, goal, move, control loop |
 | [`LoopStats`](#pysoarm.arm.LoopStats) | dataclass | Tick count, overruns and elapsed time of a control loop |
+| [`ImpedanceParams`](#pysoarm.impedance.ImpedanceParams) | dataclass | Joint stiffness/damping/inertia and deflection limits |
+| [`ImpedanceController`](#pysoarm.impedance.ImpedanceController) | class | Stateful admittance filter for a position-servo arm |
+| [`ImpedanceState`](#pysoarm.impedance.ImpedanceState) | dataclass | One controller output (reference, command, offset) |
+| [`ImpedanceResult`](#pysoarm.impedance.ImpedanceResult) | dataclass | Loop + deflection summary of `run_impedance_control` |
+| [`torque_from_current`](#pysoarm.impedance.torque_from_current) | function | Rough N·m estimate from raw `present_current` |
 | [`ArmState`](#pysoarm.state.ArmState) | dataclass | One consistent snapshot (positions + health) |
 | [`Calibration`](#pysoarm.calibration.Calibration) | class | Joint travel, homing; LeRobot JSON interop |
 | [`JointCalibration`](#pysoarm.calibration.JointCalibration) | dataclass | Per-joint `motor_id`, travel, offset, direction |
@@ -345,6 +352,34 @@ CSV, LeRobot parquet — your loader, your choice) and interpolates it. No datas
 assumed or produced.
 
 ::: pysoarm.trajectory
+
+## Impedance: `pysoarm.impedance`
+
+The STS3215 only accepts position goals, so this is **position-based joint impedance
+(admittance)**, not torque control. ``ImpedanceController`` integrates a virtual joint-space
+spring-damper ``M·q̈ + D·q̇ + K·(q - q_ref) = τ_ext`` and returns a bounded position command:
+
+* ``stiffness`` is N·m/rad, ``damping`` N·m·s/rad, ``inertia`` kg·m²;
+* with ``inertia = 0`` (default) the filter is first-order with ``q_offset = τ_ext / K`` at
+  steady state and time constant ``D / K``;
+* ``max_offset_deg`` is a hard bound on how far compliance can pull the arm from its
+  reference; ``deadband_deg`` snaps tiny offsets to zero;
+* ``τ_ext`` comes from a ``TorqueSource`` callback or the rough ``torque_from_current()``
+  helper — **there is no force/torque sensor on the SO-101**;
+* :meth:`~pysoarm.arm.SOArm.run_impedance_control` feeds the command through the normal
+  ``write_goal()`` guards, so soft limits, thermal/supply guards and the watchdog still apply.
+
+```python
+from pysoarm import ImpedanceParams
+
+params = ImpedanceParams.uniform(6, stiffness=20.0, damping=0.2, max_offset_deg=10.0)
+result = arm.run_impedance_control(
+    arm.read_once().q_deg, params, duration=2.0, hz=200.0,
+    external_torque=(0.2, 0, 0, 0, 0, 0),
+)
+```
+
+::: pysoarm.impedance
 
 ## Bridge: `pysoarm.bridge`
 

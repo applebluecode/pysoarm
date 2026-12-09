@@ -9,6 +9,7 @@ serial bus for `FakeBus`, so the whole set runs in CI and on a laptop without se
 | `hold_position.py` | enable torque and hold the current pose (the safest first move) |
 | `move_to.py` | a smooth minimum-jerk move to a target pose |
 | `control_loop.py` | 200 Hz loop, callback returns the next goal, latency/overrun statistics |
+| `impedance.py` | position-based joint impedance: external torque estimate → bounded position offset |
 | `replay_trajectory.py` | replay a recorded `(t, q)` table from a `.npz` file |
 | `scan_bus.py` | find motor ids and model numbers on a port |
 

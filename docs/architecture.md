@@ -8,11 +8,11 @@
         ┌──────────▼───────────┐
         │        SOArm         │  arm.py       device lifetime, torque, control loop
         └──────────┬───────────┘
-     ┌─────────────┼──────────────┬─────────────────┐
-     ▼             ▼              ▼                 ▼
- safety.py    trajectory.py  calibration.py   kinematics/
- (guards)     (interpolators) (deg ↔ ticks)   (optional FK/IK)
-     └─────────────┴──────────────┴─────────────────┘
+     ┌─────────────┼──────────────┬─────────────────┬──────────────────┐
+     ▼             ▼              ▼                 ▼                  ▼
+ safety.py    trajectory.py  calibration.py   kinematics/       impedance.py
+ (guards)     (interpolators) (deg ↔ ticks)   (optional FK/IK)  (admittance)
+     └─────────────┴──────────────┴─────────────────┴──────────────────┘
                    │  raw ticks, sync transactions
         ┌──────────▼───────────┐
         │         Bus          │  bus/base.py  Protocol — the only I/O boundary

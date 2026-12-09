@@ -11,6 +11,7 @@ adapter, 1 Mbaud, 12 V supply).
 | Command | torque τ, q/dq, Cartesian impedance | **Goal_Position** (internal PID); velocity / pwm / step modes available |
 | Feedback | q, dq, τ, external wrench, pose | q (4096 ticks/turn), speed, current/load estimate, voltage, temperature |
 | Force control | yes | **no** — coarse stall/collision detection from current only |
+| Compliance | torque/impedance loop | **position-based admittance only** (`pysoarm.impedance`) |
 | Kinematics | bundled model | bring your own URDF |
 | Safety | hard limits, watchdog | you implement it (`safety.py`) |
 
@@ -102,6 +103,30 @@ for a console, a fixture or a headless test; it only blocks and never reads stdi
 
 `Gripper.homing()` is a different operation: it redefines the closed end of the gripper travel
 but does not change `homing_offset`, so the gripper's zero stays where it was.
+
+## Impedance and compliance
+
+There is no torque interface on the STS3215: the host writes `Goal_Position` and the servo
+runs its own position PID. `pysoarm.impedance` therefore exposes a **position-based joint
+impedance (admittance) filter**, never a torque command:
+
+```text
+M·q̈ + D·q̇ + K·(q - q_ref) = τ_ext      (virtual, integrated on the host)
+q_cmd = q_ref + clamp(q - q_ref, ±max_offset_deg)
+```
+
+* `K` is N·m/rad, `D` N·m·s/rad, `M` kg·m²; with `M = 0` the filter is first-order and the
+  steady-state deflection is `τ_ext / K` with time constant `D / K`.
+* `τ_ext` must be supplied by an application callback (`TorqueSource`) or a rough
+  `torque_from_current()` estimate. **There is no force/torque sensor**, so the result is
+  compliance behaviour, not a calibrated mechanical impedance.
+* `max_offset_deg` bounds the deflection, and every command still passes through
+  `write_goal()`'s soft limits, thermal/voltage guards and watchdog.
+* There is no end-effector stiffness guarantee: joint-space admittance plus IK is not a
+  Cartesian impedance controller.
+
+`SOArm.run_impedance_control()` runs the loop; `ImpedanceController` is the reusable primitive
+for users who own their own loop.
 
 ## Precision, deadband and drift
 

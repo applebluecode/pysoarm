@@ -1,6 +1,6 @@
 # Quickstart
 
-!!! note "Version 0.1.3"
+!!! note "Version 0.2.0"
     The snippets below describe the current API and are kept in sync with `arm.py`.
 
 ## Calibrate a fresh arm
@@ -62,6 +62,29 @@ def policy(state, t):
 
 arm.run_control_loop(policy, hz=200, duration=5.0)
 ```
+
+## Position-based impedance (compliance)
+
+The STS3215 has no torque interface. `run_impedance_control()` runs a virtual joint-space
+spring-damper and turns an external-torque estimate into a bounded position offset:
+
+```python
+from pysoarm import ImpedanceParams
+
+params = ImpedanceParams.uniform(6, stiffness=20.0, damping=0.2, max_offset_deg=10.0)
+result = arm.run_impedance_control(
+    arm.read_once().q_deg,
+    params,
+    duration=2.0,
+    hz=200.0,
+    external_torque=(0.2, 0, 0, 0, 0, 0),   # N·m; use a callback or current_to_torque=
+)
+print(result.max_offset_deg, result.saturation_ticks)
+```
+
+This is **admittance, not torque control**: without a force sensor, `tau_ext` is an estimate,
+and every command still goes through `write_goal()`'s safety guards. For a custom loop, use
+`ImpedanceController` directly; see [the impedance reference](../reference/api.md#impedance-pysoarmimpedance).
 
 Joint order (both SO-100 and SO-101): `shoulder_pan`, `shoulder_lift`, `elbow_flex`,
 `wrist_flex`, `wrist_roll`, `gripper`.
